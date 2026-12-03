@@ -2814,9 +2814,16 @@ UpdateMinRecoveryPoint(XLogRecPtr lsn, bool force)
 	/* update local copy */
 	LocalMinRecoveryPoint = ControlFile->minRecoveryPoint;
 
-	if (!XLogRecPtrIsValid(LocalMinRecoveryPoint))
-		updateMinRecoveryPoint = false;
-	else if (force || LocalMinRecoveryPoint < lsn)
+	/*
+	 * An invalid value means that the startup process is still doing crash
+	 * recovery, so there is nothing to update yet.  Unlike the startup
+	 * process, don't remember that by clearing updateMinRecoveryPoint.  If
+	 * archive recovery was requested, the startup process sets
+	 * minRecoveryPoint when crash recovery ends, and from then on this
+	 * process has to advance it before writing out pages.
+	 */
+	if (XLogRecPtrIsValid(LocalMinRecoveryPoint) &&
+		(force || LocalMinRecoveryPoint < lsn))
 	{
 		XLogRecPtr	newMinRecoveryPoint;
 		TimeLineID	newMinRecoveryPointTLI;
@@ -3267,13 +3274,14 @@ XLogNeedsFlush(XLogRecPtr record)
 		/*
 		 * Check minRecoveryPoint for any other process than the startup
 		 * process doing crash recovery, which should not update the control
-		 * file value if crash recovery is still running.
+		 * file value if crash recovery is still running.  Don't clear
+		 * updateMinRecoveryPoint here, see UpdateMinRecoveryPoint().
 		 */
 		if (!XLogRecPtrIsValid(LocalMinRecoveryPoint))
-			updateMinRecoveryPoint = false;
+			return false;
 
 		/* check again */
-		if (record <= LocalMinRecoveryPoint || !updateMinRecoveryPoint)
+		if (record <= LocalMinRecoveryPoint)
 			return false;
 		else
 			return true;
